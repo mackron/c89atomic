@@ -36,6 +36,7 @@ C89ATOMIC_BITMAP_ALLOCATOR_API c89atomic_bitmap_allocator_result c89atomic_bitma
 
     pAllocator->sizeInWords = sizeInBits / (sizeof(pAllocator->bitmap[0]) * 8);
     pAllocator->bitmap      = (c89atomic_uint32*)pBitmap;
+    pAllocator->cursor      = 0;
 
     /* Initialize the bitmap to zero. */
     for (i = 0; i < pAllocator->sizeInWords; i += 1) {
@@ -45,36 +46,86 @@ C89ATOMIC_BITMAP_ALLOCATOR_API c89atomic_bitmap_allocator_result c89atomic_bitma
     return C89ATOMIC_BITMAP_ALLOCATOR_SUCCESS;
 }
 
-C89ATOMIC_BITMAP_ALLOCATOR_API c89atomic_bitmap_allocator_result c89atomic_bitmap_allocator_alloc(c89atomic_bitmap_allocator* pAllocator, size_t* pIndex)
+static c89atomic_bitmap_allocator_result c89atomic_bitmap_allocator_alloc_within_range(c89atomic_bitmap_allocator* pAllocator, size_t begin, size_t end, size_t* pIndex)
 {
-    size_t i;
+    size_t wordIndex;
+    c89atomic_uint32 bitOffset;
 
-    /* All we need to do is find the first set bit and return it's index. */
-    for (i = 0; i < pAllocator->sizeInWords; i += 1) {
+    /* Find the first free bit in the range and return its index. */
+    bitOffset = (c89atomic_uint32)(begin & 31);
+    for (wordIndex = begin >> 5; (wordIndex << 5) < end; wordIndex += 1) {
         c89atomic_uint32 oldWord;
         c89atomic_uint32 newWord;
+        c89atomic_uint32 freeBits;
         c89atomic_uint32 bitIndex;
+        size_t index;
 
         for (;;) {
-            oldWord = c89atomic_load_explicit_32(&pAllocator->bitmap[i], c89atomic_memory_order_relaxed);
-            if (oldWord == 0xFFFFFFFF) {
-                break;  /* All bits are set, so continue to the next word. */
+            oldWord = c89atomic_load_explicit_32(&pAllocator->bitmap[wordIndex], c89atomic_memory_order_relaxed);
+            freeBits = ~oldWord << bitOffset;
+            if (freeBits == 0) {
+                break;  /* All bits from bitOffset to the end of this word are set, so continue to the next word. */
             }
 
-            bitIndex = c89atomic_clz_32(~oldWord);
+            bitIndex = bitOffset + c89atomic_clz_32(freeBits);
             assert(bitIndex < 32);
 
-            newWord = oldWord | (0x80000000UL >> bitIndex);
+            index = (wordIndex << 5) + bitIndex;
+            if (index >= end) {
+                return C89ATOMIC_BITMAP_ALLOCATOR_OUT_OF_MEMORY;
+            }
 
-            if (c89atomic_compare_exchange_strong_explicit_32(&pAllocator->bitmap[i], &oldWord, newWord, c89atomic_memory_order_acq_rel, c89atomic_memory_order_relaxed)) {
-                *pIndex = (i * sizeof(pAllocator->bitmap[0]) * 8) + bitIndex;
+            newWord = oldWord | (0x80000000UL >> bitIndex);
+            if (c89atomic_compare_exchange_strong_explicit_32(&pAllocator->bitmap[wordIndex], &oldWord, newWord, c89atomic_memory_order_acq_rel, c89atomic_memory_order_relaxed)) {
+                *pIndex = index;
                 return C89ATOMIC_BITMAP_ALLOCATOR_SUCCESS;
             }
         }
+
+        bitOffset = 0;
     }
 
     /* If we reach here, it means we couldn't find a free bit. */
     return C89ATOMIC_BITMAP_ALLOCATOR_OUT_OF_MEMORY;
+}
+
+C89ATOMIC_BITMAP_ALLOCATOR_API c89atomic_bitmap_allocator_result c89atomic_bitmap_allocator_alloc(c89atomic_bitmap_allocator* pAllocator, size_t* pIndex)
+{
+    c89atomic_bitmap_allocator_result result;
+    size_t sizeInBits;
+    size_t cursor;
+    size_t index;
+
+    sizeInBits = pAllocator->sizeInWords << 5;
+    #if defined(C89ATOMIC_64BIT)
+    cursor = c89atomic_load_explicit_64(&pAllocator->cursor, c89atomic_memory_order_relaxed);
+    #else
+    cursor = c89atomic_load_explicit_32(&pAllocator->cursor, c89atomic_memory_order_relaxed);
+    #endif
+
+    result = c89atomic_bitmap_allocator_alloc_within_range(pAllocator, cursor, sizeInBits, &index);
+    if (result == C89ATOMIC_BITMAP_ALLOCATOR_OUT_OF_MEMORY && cursor != 0) {
+        result = c89atomic_bitmap_allocator_alloc_within_range(pAllocator, 0, cursor, &index);
+    }
+
+    if (result != C89ATOMIC_BITMAP_ALLOCATOR_SUCCESS) {
+        return result;
+    }
+
+    cursor = index + 1;
+    if (cursor == sizeInBits) {
+        cursor = 0;
+    }
+
+    #if defined(C89ATOMIC_64BIT)
+    c89atomic_store_explicit_64(&pAllocator->cursor, cursor, c89atomic_memory_order_relaxed);
+    #else
+    c89atomic_store_explicit_32(&pAllocator->cursor, cursor, c89atomic_memory_order_relaxed);
+    #endif
+
+    *pIndex = index;
+
+    return C89ATOMIC_BITMAP_ALLOCATOR_SUCCESS;
 }
 
 C89ATOMIC_BITMAP_ALLOCATOR_API void c89atomic_bitmap_allocator_free(c89atomic_bitmap_allocator* pAllocator, size_t index)

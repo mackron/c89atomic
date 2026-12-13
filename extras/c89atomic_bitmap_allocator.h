@@ -24,6 +24,11 @@ typedef struct c89atomic_bitmap_allocator
 {
     c89atomic_uint32* bitmap;
     size_t sizeInWords;
+    #if defined(C89ATOMIC_64BIT)
+    c89atomic_uint64 cursor;
+    #else
+    c89atomic_uint32 cursor;
+    #endif
 } c89atomic_bitmap_allocator;
 
 C89ATOMIC_BITMAP_ALLOCATOR_API c89atomic_bitmap_allocator_result c89atomic_bitmap_allocator_init(void* pBitmap, size_t sizeInBits, c89atomic_bitmap_allocator* pAllocator);

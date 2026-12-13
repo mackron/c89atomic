@@ -1157,6 +1157,43 @@ int main(int argc, char** argv)
         } else {
             c89atomic_test_failed();
         }
+
+        printf("Bitmap Allocator Skip:   ");
+        c89atomic_bitmap_allocator_free(&allocator, 34);
+        c89atomic_bitmap_allocator_free(&allocator, 36);
+        result = c89atomic_bitmap_allocator_alloc(&allocator, &allocIndex);
+        if (result == C89ATOMIC_BITMAP_ALLOCATOR_SUCCESS && allocIndex == 36) {
+            c89atomic_test_passed();
+        } else {
+            c89atomic_test_failed();
+        }
+
+        printf("Bitmap Allocator Wrap:   ");
+        result = c89atomic_bitmap_allocator_alloc(&allocator, &allocIndex);
+        if (result == C89ATOMIC_BITMAP_ALLOCATOR_SUCCESS && allocIndex == 34) {
+            c89atomic_test_passed();
+        } else {
+            c89atomic_test_failed();
+        }
+
+        printf("Bitmap Allocator Cursor: ");
+        c89atomic_bitmap_allocator_init(bitmap, sizeof(bitmap) * 8, &allocator);
+        success = 1;
+        for (i = 0; i <= sizeof(bitmap) * 8; i += 1) {
+            result = c89atomic_bitmap_allocator_alloc(&allocator, &allocIndex);
+            if (result != C89ATOMIC_BITMAP_ALLOCATOR_SUCCESS || allocIndex != i % (sizeof(bitmap) * 8)) {
+                success = 0;
+                break;
+            }
+
+            c89atomic_bitmap_allocator_free(&allocator, allocIndex);
+        }
+
+        if (success) {
+            c89atomic_test_passed();
+        } else {
+            c89atomic_test_failed();
+        }
     }
 
 
