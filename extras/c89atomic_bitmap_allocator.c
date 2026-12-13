@@ -105,7 +105,7 @@ C89ATOMIC_BITMAP_ALLOCATOR_API c89atomic_bitmap_allocator_result c89atomic_bitma
 
     result = c89atomic_bitmap_allocator_alloc_within_range(pAllocator, cursor, sizeInBits, &index);
     if (result == C89ATOMIC_BITMAP_ALLOCATOR_OUT_OF_MEMORY && cursor != 0) {
-        result = c89atomic_bitmap_allocator_alloc_within_range(pAllocator, 0, cursor, &index);
+        result = c89atomic_bitmap_allocator_alloc_within_range(pAllocator, 0, sizeInBits, &index);
     }
 
     if (result != C89ATOMIC_BITMAP_ALLOCATOR_SUCCESS) {
